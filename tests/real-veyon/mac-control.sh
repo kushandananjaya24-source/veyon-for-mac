@@ -5,6 +5,7 @@ set -uo pipefail
 bash build-master.sh > /dev/null || exit 1
 master=build/master/VeyonMacMaster.app/Contents/MacOS/VeyonMacMaster
 for _ in $(seq 60); do
+    [ -s build/windows/address.txt ] && break  # from meeting.py
     gh run download "$GITHUB_RUN_ID" -n windows-address -D build/windows 2>/dev/null && break
     sleep 3
 done
@@ -49,11 +50,9 @@ with open("build/store/computers.plist", "wb") as file:
                    {"name": "This Mac", "address": "127.0.0.1"}], file)
 EOF
 "$master" --test "$PWD/build/store" secret &
-sleep 12
-sudo killall UserNotificationCenter 2>/dev/null
-sleep 1
-screencapture -x build/6.png
-photo build/6.png master-window
-kill %2 2>/dev/null || pkill VeyonMacMaster
+sleep 20
+photo build/store/main.png master-window-main
+photo build/store/control.png master-window-control
+pkill VeyonMacMaster
 tail -3 build/access.log
 exit $failed
