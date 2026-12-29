@@ -3,10 +3,14 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+    paths-ignore: ["**.md", "docs/**", "tests/real-veyon/**", ".github/workflows/real-veyon.yml"]
   pull_request:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:  # a newer change makes the older build useless
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   mac:
     name: Build and test (${{ matrix.archs }})
@@ -18,20 +22,25 @@ jobs:
         archs: ["x86_64 arm64", "x86_64"]
     env:
       ARCHS: ${{ matrix.archs }}
+      CLIENT: build/root/Applications/VeyonMac.app/Contents/MacOS/VeyonMac
+      MASTER: build/master/VeyonMacMaster.app/Contents/MacOS/VeyonMacMaster
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - name: Build
-        run: bash build.sh
+        run: |
+          bash build.sh
+          bash build-master.sh
       - name: Check for old processors
         run: |
-          app=build/root/Applications/VeyonMac.app/Contents/MacOS/VeyonMac
-          lipo -archs "$app"
           arch -x86_64 /usr/bin/uname -m  # is Rosetta there?
-          # Macs from 2010 have no AVX, whose registers are called ymm and whose commands start with v
-          otool -arch x86_64 -tvV "$app" > build/intel.txt
-          if grep -E '%ymm|%zmm|[[:space:]]v[a-z0-9]+[[:space:]].*%xmm' build/intel.txt | head -5 | grep .; then exit 1; fi
+          for app in "$CLIENT" "$MASTER"; do
+            lipo -archs "$app"
+            # Macs from 2010 have no AVX, whose registers are called ymm and whose commands start with v
+            otool -arch x86_64 -tvV "$app" > build/intel.txt
+            if grep -E '%ymm|%zmm|[[:space:]]v[a-z0-9]+[[:space:]].*%xmm' build/intel.txt | head -5 | grep .; then exit 1; fi
+          done
           echo "no commands that a Mac from 2010 does not know"
       - name: Build the test programs
         run: |
@@ -40,8 +49,10 @@ jobs:
           clang -fobjc-arc -Wno-deprecated-declarations -DVM_SHUTDOWN='"/tmp/fake-shutdown"' \
             -framework Cocoa -framework Carbon -framework Security -framework IOKit \
             -framework SystemConfiguration -lz src/*.m -o build/VeyonMacTest
+      - name: Test the Master app
+        run: python3 -u tests/test_master.py "$CLIENT" "$MASTER"
       - name: Test the protocol
-        run: python3 -u tests/test_app.py build/root/Applications/VeyonMac.app/Contents/MacOS/VeyonMac
+        run: python3 -u tests/test_app.py "$CLIENT"
       - name: Install like a user would
         run: |
           sudo installer -pkg "build/Install VeyonMac.pkg" -target /
@@ -51,20 +62,23 @@ jobs:
           nc -z 127.0.0.1 11100 && echo "answers on port 11100"
       - name: Try the installed app
         run: python3 -u tests/test_installed.py
-      - name: Pack the download
+      - name: Pack the downloads
         if: matrix.archs == 'x86_64 arm64'
         run: |
-          mkdir build/VeyonMac
+          mkdir build/VeyonMac build/VeyonMacMaster
           cp "build/Install VeyonMac.pkg" docs/Veyon-Mac-Setup-Guide.pdf LICENSE build/VeyonMac/
           ditto -c -k --norsrc --keepParent build/VeyonMac build/VeyonMac.zip
+          ditto build/master/VeyonMacMaster.app build/VeyonMacMaster/VeyonMacMaster.app
+          cp docs/Veyon-Master-Mac-Guide.pdf LICENSE build/VeyonMacMaster/ || cp LICENSE build/VeyonMacMaster/
+          ditto -c -k --norsrc --keepParent build/VeyonMacMaster build/VeyonMacMaster.zip
       - uses: actions/upload-artifact@v4
         if: matrix.archs == 'x86_64 arm64'
         with:
           name: VeyonMac
-          path: build/VeyonMac.zip
+          path: build/*.zip
 
   release:
-    name: Add the download to the release
+    name: Add the downloads to the release
     if: startsWith(github.ref, 'refs/tags/v')
     needs: mac
     runs-on: ubuntu-latest
@@ -81,4 +95,4 @@ jobs:
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" --title "Version ${GITHUB_REF_NAME#v}" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" VeyonMac.zip --clobber
+          gh release upload "$GITHUB_REF_NAME" VeyonMac.zip VeyonMacMaster.zip --clobber

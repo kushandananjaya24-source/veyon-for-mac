@@ -7,10 +7,13 @@ name: Original Veyon
 on:
   workflow_dispatch:
   push:
-    paths: [".github/workflows/real-veyon.yml", "tests/real-veyon/**"]
+    paths: [".github/workflows/real-veyon.yml", "tests/real-veyon/**", "master/**", "src/**"]
 permissions:
   contents: read
   actions: read
+concurrency:
+  group: real-veyon
+  cancel-in-progress: true
 env:
   GH_TOKEN: ${{ github.token }}
   GH_REPO: ${{ github.repository }}
@@ -30,7 +33,7 @@ jobs:
     name: Mac with this app
     needs: key
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -39,14 +42,19 @@ jobs:
         run: bash tests/real-veyon/mac-start.sh
       - uses: actions/upload-artifact@v4
         with: { name: mac-address, path: build/address.txt, retention-days: 1 }
-      - name: Wait for the original Veyon on Windows
+      - name: The original Veyon controls this Mac
         run: bash tests/real-veyon/mac-wait.sh
+      - name: This Mac controls the original Veyon
+        run: bash tests/real-veyon/mac-control.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: mac-done, path: build/address.txt, retention-days: 1 }
 
   windows:
     name: Windows with the original Veyon
     needs: key
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -60,3 +68,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: windows-done, path: build/address.txt, retention-days: 1 }
+      - name: Wait until the Mac has finished
+        run: |
+          foreach ($i in 1..150) {
+              gh run download $env:GITHUB_RUN_ID -n mac-done -D build\mac-done 2>$null
+              if (Test-Path build\mac-done\address.txt) { break }
+              Start-Sleep 4
+          }
+          exit 0
