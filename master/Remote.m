@@ -659,6 +659,7 @@ static inline uint32_t Pixel(const uint8_t *p) { return (uint32_t)p[0] | (uint32
     text = [text stringByReplacingOccurrencesOfString:@"<" withString:@"&lt;"];
     text = [text stringByReplacingOccurrencesOfString:@">" withString:@"&gt;"];
     text = [text stringByReplacingOccurrencesOfString:@"\n" withString:@"<br>"];
+    text = [NSString stringWithFormat:@"<p>%@</p>", text];  // VeyonMac recognizes HTML by its tags
     [self sendFeature:TextMessage command:0 arguments:@{@"0": text, @"1": @1, @"2": @""}];
 }
 

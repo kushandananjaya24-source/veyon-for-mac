@@ -144,11 +144,38 @@ static NSString *const TileIdentifier = @"computer";
     [_window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
     [self refresh];
-    if (self.testPassword) [self unlockWith:self.testPassword];
-    else if (self.hasKey) [self performSelector:@selector(unlock:) withObject:nil afterDelay:0.3];
+    if (self.testPassword) {
+        [self unlockWith:self.testPassword];
+        [self performSelector:@selector(testWindows) withObject:nil afterDelay:8];
+    } else if (self.hasKey) [self performSelector:@selector(unlock:) withObject:nil afterDelay:0.3];
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app { return YES; }
+
+/// For the automated tests: test machines may not allow to photograph the screen,
+/// so the windows draw themselves into files.
+- (void)testWindows
+{
+    [self photograph:_window as:@"main"];
+    if (!_privateKey || !_computers.count) return;
+    _grid.selectionIndexPaths = [NSSet setWithObject:[NSIndexPath indexPathForItem:0 inSection:0]];
+    [self openRemote:YES];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        for (VMRemoteWindow *window in self->_remoteWindows) [self photograph:window.window as:@"control"];
+    });
+}
+
+- (void)photograph:(NSWindow *)window as:(NSString *)name
+{
+    NSView *view = window.contentView.superview;
+    NSBitmapImageRep *bitmap = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+    [view cacheDisplayInRect:view.bounds toBitmapImageRep:bitmap];
+    [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:
+        [self.folder stringByAppendingPathComponent:[name stringByAppendingString:@".png"]] atomically:YES];
+    printf("window %s: \"%s\", visible %d, %d x %d, status \"%s\"\n", name.UTF8String, window.title.UTF8String,
+           window.visible, (int)NSWidth(window.frame), (int)NSHeight(window.frame), _status.stringValue.UTF8String);
+    fflush(stdout);
+}
 
 // -- key and password
 
