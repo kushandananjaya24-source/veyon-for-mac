@@ -1,36 +1,39 @@
 # GitHub gives up when no Mac is free for 15 minutes. Then start the newest
 # build or test again. Real failures are not repeated.
+#
+# This looks at the clock, because GitHub stops workflows that start each other
+# after a few rounds.
 name: Try again without a Mac
 on:
-  workflow_run:
-    workflows: [Build, Original Veyon]
-    types: [completed]
+  schedule:
+    - cron: "7,27,47 * * * *"
+  workflow_dispatch:
 permissions:
   actions: write
   contents: read
 jobs:
   retry:
-    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.head_branch == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
-      RUN: ${{ github.event.workflow_run.id }}
-      WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
     steps:
       - run: |
-          runs="repos/$REPO/actions/workflows/$WORKFLOW/runs?branch=main&per_page=50"
-          newest=$(gh api "$runs" --jq '.workflow_runs[0].id')
-          [ "$newest" = "$RUN" ] || { echo "there is a newer run"; exit 0; }
-          # a job for which no Mac was found has no steps
-          waiting=$(gh api "repos/$REPO/actions/runs/$RUN/jobs" --jq \
-            '[.jobs[] | select((.name | test("Mac with|Build and test")) and (.steps | length) == 0)] | length')
-          failed=$(gh api "repos/$REPO/actions/runs/$RUN/jobs" --jq \
-            '[.jobs[] | select((.name | test("Mac with|Build and test")) and .conclusion == "failure" and (.steps | length) > 0)] | length')
-          echo "without a Mac: $waiting, really failed: $failed"
-          [ "$waiting" -gt 0 ] && [ "$failed" = 0 ] || exit 0
           since=$(date -u -d '12 hours ago' +%Y-%m-%dT%H:%M:%SZ)
-          tries=$(gh api "$runs" --jq "[.workflow_runs[] | select(.created_at > \"$since\")] | length")
-          [ "$tries" -lt 20 ] || { echo "tried often enough"; exit 0; }
-          gh workflow run "$WORKFLOW" -R "$REPO" --ref main
+          for workflow in build.yml real-veyon.yml; do
+            runs="repos/$REPO/actions/workflows/$workflow/runs?branch=main&per_page=50"
+            read -r run status result < <(gh api "$runs" --jq '.workflow_runs[0] | "\(.id) \(.status) \(.conclusion)"')
+            echo "$workflow: $run $status $result"
+            [ "$status" = completed ] && [ "$result" != success ] || continue
+            # a job for which no Mac was found has no steps
+            jobs='[.jobs[] | select(.name | test("Mac with|Build and test"))'
+            waiting=$(gh api "repos/$REPO/actions/runs/$run/jobs" --jq "$jobs | select((.steps | length) == 0)] | length")
+            failed=$(gh api "repos/$REPO/actions/runs/$run/jobs" --jq \
+              "$jobs | select(.conclusion == \"failure\" and (.steps | length) > 0)] | length")
+            echo "  without a Mac: $waiting, really failed: $failed"
+            [ "$waiting" -gt 0 ] && [ "$failed" = 0 ] || continue
+            tries=$(gh api "$runs" --jq "[.workflow_runs[] | select(.created_at > \"$since\")] | length")
+            [ "$tries" -lt 30 ] || { echo "  tried often enough"; continue; }
+            gh workflow run "$workflow" -R "$REPO" --ref main
+          done

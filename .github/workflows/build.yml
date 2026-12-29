@@ -13,18 +13,16 @@ concurrency:  # a newer change makes the older build useless
   cancel-in-progress: true
 jobs:
   mac:
-    name: Build and test (${{ matrix.archs }})
+    name: Build and test (${{ matrix.mac }})
     strategy:
       fail-fast: false
       matrix:
-        # The second one builds only the Intel version. Rosetta runs it, because
-        # Intel Macs are rarely free at GitHub.
-        archs: ["x86_64 arm64", "x86_64"]
+        # one Mac with an Intel processor and one with an Apple processor
+        mac: [macos-15-intel, macos-15]
     env:
-      ARCHS: ${{ matrix.archs }}
       CLIENT: build/root/Applications/VeyonMac.app/Contents/MacOS/VeyonMac
       MASTER: build/master/VeyonMacMaster.app/Contents/MacOS/VeyonMacMaster
-    runs-on: macos-15
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -34,7 +32,7 @@ jobs:
           bash build-master.sh
       - name: Check for old processors
         run: |
-          arch -x86_64 /usr/bin/uname -m  # is Rosetta there?
+          uname -m
           for app in "$CLIENT" "$MASTER"; do
             lipo -archs "$app"
             # Macs from 2010 have no AVX, whose registers are called ymm and whose commands start with v
@@ -70,7 +68,7 @@ jobs:
       - name: Try the installed app
         run: python3 -u tests/test_installed.py
       - name: Pack the downloads
-        if: matrix.archs == 'x86_64 arm64'
+        if: matrix.mac == 'macos-15-intel'
         run: |
           mkdir build/VeyonMac build/VeyonMacMaster
           cp "build/Install VeyonMac.pkg" docs/Veyon-Mac-Setup-Guide.pdf LICENSE build/VeyonMac/
@@ -78,7 +76,7 @@ jobs:
           cp "build/Install VeyonMacMaster.pkg" docs/Veyon-Master-Mac-Guide.pdf LICENSE build/VeyonMacMaster/
           ditto -c -k --norsrc --keepParent build/VeyonMacMaster build/VeyonMacMaster.zip
       - uses: actions/upload-artifact@v4
-        if: matrix.archs == 'x86_64 arm64'
+        if: matrix.mac == 'macos-15-intel'
         with:
           name: VeyonMac
           path: build/*.zip
