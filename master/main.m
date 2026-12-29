@@ -587,6 +587,7 @@ static NSArray<NSString *> *ParseLine(NSString *line)
     _welcome = [NSStackView stackViewWithViews:@[_welcomeText, _welcomeButton]];
     _welcome.orientation = NSUserInterfaceLayoutOrientationVertical;
     _welcome.spacing = 16;
+    _welcome.edgeInsets = NSEdgeInsetsMake(90, 0, 0, 0);
     [_welcome setHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
 
     _status = [NSTextField labelWithString:@""];
@@ -756,6 +757,8 @@ static int RunCommands(NSArray<NSString *> *arguments)
         if ([command isEqual:@"wait"]) { wait(next.doubleValue); i++; }
         else if ([command isEqual:@"lock"]) [remote lock:YES];
         else if ([command isEqual:@"unlock"]) [remote lock:NO];
+        else if ([command isEqual:@"restart"]) [remote restart];
+        else if ([command isEqual:@"shutdown"]) [remote shutDown];
         else if ([command isEqual:@"message"]) { [remote showMessage:next]; i++; }
         else if ([command isEqual:@"click"]) {
             NSArray<NSString *> *at = [next componentsSeparatedByString:@","];
