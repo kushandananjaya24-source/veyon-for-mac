@@ -19,6 +19,10 @@ function Show-Screen($name) {
 foreach ($i in 1..600) {  # Macs are sometimes rare
     gh run download $env:GITHUB_RUN_ID -n mac-address -D build\mac 2>$null
     if (Test-Path build\mac\address.txt) { break }
+    if ($i % 15 -eq 0) {
+        $ended = gh api "repos/$env:GH_REPO/actions/runs/$env:GITHUB_RUN_ID/jobs" --jq '.jobs[] | select(.name | startswith("Mac")) | .conclusion // empty'
+        if ($ended) { "The Mac has ended without an address: $ended"; exit 1 }
+    }
     Start-Sleep 4
 }
 $address = (Get-Content build\mac\address.txt).Trim()
@@ -29,7 +33,7 @@ Start-Sleep 8
 $steps = @(
     @('start', 'ScreenLock', $null, 'lock'),
     @('stop', 'ScreenLock', $null, 'unlock'),
-    @('start', 'TextMessage', '{\"text\":\"Hello from the original Veyon\",\"title\":\"Test\",\"icon\":1}', 'message')
+    @('start', 'TextMessage', '{"text":"Hello from the original Veyon","title":"Test","icon":1}', 'message')
 )
 foreach ($step in $steps) {
     "== $($step[3])"

@@ -26,7 +26,7 @@ class Refused(Exception):
 
 
 class Master:
-    def __init__(self, key, name="teacher", encodings=(16, 1, 0, -223)):
+    def __init__(self, key, name="teacher", encodings=(16, 6, 1, 0, -223)):
         self.sock = socket.create_connection(("127.0.0.1", 11100), timeout=30)
         self.inflate, self.inflate_zlib = zlib.decompressobj(), zlib.decompressobj()
         self.messages, self.encodings_seen, self.bytes = [], {}, 0
@@ -217,11 +217,11 @@ def refused(key, name):
 def measure(key):
     """Which list of encodings makes Veyon compress the picture?"""
     for name, encodings in (
-            ("as the app", (16, 1, 0, -223)),
+            ("without zlib", (16, 1, 0, -223)),
             ("zlib", (6, 1, 0, -223)),
             ("zlib, level 1", (6, 1, 0, -255, -223)),
             ("zlib, level 6", (6, 1, 0, -250, -223)),
-            ("ZRLE, then zlib", (16, 6, 1, 0, -223)),
+            ("as the app", (16, 6, 1, 0, -223)),
             ("hextile", (5, 1, 0, -223)),
             ("tight", (7, 1, 0, -223)),
             ("ultra", (9, 1, 0, -223)),
