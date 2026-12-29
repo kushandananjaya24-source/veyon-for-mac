@@ -1,0 +1,43 @@
+# The original Veyon for Windows, for a Mac that runs somewhere else
+# (tests/real-veyon/mac-meets-windows.sh). The key is made for each run.
+# At the end the Mac restarts this computer. GitHub then reports a lost runner.
+name: Windows for a Mac elsewhere
+on:
+  workflow_dispatch:
+    inputs:
+      meeting:
+        description: Address that the Mac shows
+        required: true
+permissions:
+  contents: read
+jobs:
+  windows:
+    name: Windows with the original Veyon
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      MEETING: ${{ inputs.meeting }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Get the public key
+        run: |
+          if ($env:MEETING -notmatch '^[a-z0-9-]+\.trycloudflare\.com$') { throw 'This is not an address of a test tunnel' }
+          New-Item -ItemType Directory -Force key | Out-Null
+          Invoke-WebRequest "https://$env:MEETING/public.pem" -OutFile key\public.pem -MaximumRetryCount 10 -RetryIntervalSec 5
+          Get-Content key\public.pem -TotalCount 1
+      - name: Install Veyon and open the tunnel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tests/real-veyon/windows-start.ps1
+      - name: Let the Mac control this computer
+        run: |
+          $start = Get-Date
+          $address = (Get-Content build\address.txt).Trim()
+          Invoke-WebRequest "https://$env:MEETING/address" -Method Post -Body $address -MaximumRetryCount 5 -RetryIntervalSec 3 | Out-Null
+          foreach ($i in 1..500) {
+              $event = Get-WinEvent -FilterHashtable @{LogName='System'; Id=1074; StartTime=$start} -ErrorAction SilentlyContinue | Select-Object -First 1
+              if ($event) { Invoke-WebRequest "https://$env:MEETING/note" -Method Post -Body $event.Message | Out-Null; $event.Message; break }
+              try { Invoke-WebRequest "https://$env:MEETING/done" | Out-Null; 'The Mac is done'; break } catch { }
+              Start-Sleep 2
+          }
