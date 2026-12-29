@@ -1,0 +1,71 @@
+# Builds and tests both apps at codemagic.io, for times when GitHub has no free Mac.
+# The steps are the same as in .github/workflows/build.yml. Started by hand.
+workflows:
+  mac:
+    name: Build and test
+    instance_type: mac_mini_m2
+    max_build_duration: 25
+    environment:
+      xcode: 16.4  # comes with macOS 15
+      vars:
+        CLIENT: build/root/Applications/VeyonMac.app/Contents/MacOS/VeyonMac
+        MASTER: build/master/VeyonMacMaster.app/Contents/MacOS/VeyonMacMaster
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+    scripts:
+      - name: Build
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          sw_vers
+          uname -m
+          bash build.sh
+          bash build-master.sh
+          lipo -archs "$CLIENT"
+          lipo -archs "$MASTER"
+      - name: Pack the downloads
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          mkdir build/VeyonMac build/VeyonMacMaster
+          cp "build/Install VeyonMac.pkg" docs/Veyon-Mac-Setup-Guide.pdf LICENSE build/VeyonMac/
+          ditto -c -k --norsrc --keepParent build/VeyonMac build/VeyonMac.zip
+          cp "build/Install VeyonMacMaster.pkg" docs/Veyon-Master-Mac-Guide.pdf LICENSE build/VeyonMacMaster/
+          ditto -c -k --norsrc --keepParent build/VeyonMacMaster build/VeyonMacMaster.zip
+      # A failed test does not stop the next ones. The last step reports it.
+      - name: Test the Master app
+        script: |
+          #!/bin/bash
+          set -o pipefail
+          python3 -u tests/test_master.py "$CLIENT" "$MASTER" 2>&1 | grep --line-buffered -v "^PHOTO" ||
+            echo "Test the Master app" >> build/failed.txt
+      - name: Test the protocol
+        script: |
+          #!/bin/bash
+          set -o pipefail
+          brew install --quiet libvncserver pkg-config &&
+          clang -O1 tests/test_client.c $(pkg-config --cflags --libs libvncclient) -o build/test_client &&
+          clang -fobjc-arc -Wno-deprecated-declarations -DVM_SHUTDOWN='"/tmp/fake-shutdown"' \
+            -framework Cocoa -framework Carbon -framework Security -framework IOKit \
+            -framework SystemConfiguration -lz src/*.m -o build/VeyonMacTest &&
+          python3 -u tests/test_app.py "$CLIENT" 2>&1 | grep --line-buffered -v "^PHOTO" ||
+            echo "Test the protocol" >> build/failed.txt
+      - name: Install the Master app like a user would
+        script: |
+          #!/bin/bash
+          (
+            set -e
+            sudo -n installer -pkg "build/Install VeyonMacMaster.pkg" -target /
+            sleep 6
+            pgrep -lf /Applications/VeyonMacMaster.app  # it opened by itself
+            codesign --verify --strict /Applications/VeyonMacMaster.app
+            pkill -f /Applications/VeyonMacMaster.app
+          )
+          [ $? = 0 ] || echo "Install the Master app" >> build/failed.txt
+      - name: Did everything pass?
+        script: |
+          #!/bin/bash
+          if [ -e build/failed.txt ]; then echo "These steps failed:"; cat build/failed.txt; exit 1; fi
+          echo "All tests passed"
+    artifacts:
+      - build/*.zip
+      - build/*.jpg
