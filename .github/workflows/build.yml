@@ -53,6 +53,13 @@ jobs:
         run: python3 -u tests/test_master.py "$CLIENT" "$MASTER"
       - name: Test the protocol
         run: python3 -u tests/test_app.py "$CLIENT"
+      - name: Install the Master app like a user would
+        run: |
+          sudo installer -pkg "build/Install VeyonMacMaster.pkg" -target /
+          sleep 6
+          pgrep -lf /Applications/VeyonMacMaster.app  # it opened by itself
+          codesign --verify --strict /Applications/VeyonMacMaster.app
+          pkill -f /Applications/VeyonMacMaster.app
       - name: Install like a user would
         run: |
           sudo installer -pkg "build/Install VeyonMac.pkg" -target /
@@ -68,8 +75,7 @@ jobs:
           mkdir build/VeyonMac build/VeyonMacMaster
           cp "build/Install VeyonMac.pkg" docs/Veyon-Mac-Setup-Guide.pdf LICENSE build/VeyonMac/
           ditto -c -k --norsrc --keepParent build/VeyonMac build/VeyonMac.zip
-          ditto build/master/VeyonMacMaster.app build/VeyonMacMaster/VeyonMacMaster.app
-          cp docs/Veyon-Master-Mac-Guide.pdf LICENSE build/VeyonMacMaster/ || cp LICENSE build/VeyonMacMaster/
+          cp "build/Install VeyonMacMaster.pkg" docs/Veyon-Master-Mac-Guide.pdf LICENSE build/VeyonMacMaster/
           ditto -c -k --norsrc --keepParent build/VeyonMacMaster build/VeyonMacMaster.zip
       - uses: actions/upload-artifact@v4
         if: matrix.archs == 'x86_64 arm64'
