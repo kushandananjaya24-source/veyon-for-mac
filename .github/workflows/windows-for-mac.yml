@@ -24,7 +24,9 @@ jobs:
         run: |
           if ($env:MEETING -notmatch '^[a-z0-9-]+\.trycloudflare\.com$') { throw 'This is not an address of a test tunnel' }
           New-Item -ItemType Directory -Force key | Out-Null
-          Invoke-WebRequest "https://$env:MEETING/public.pem" -OutFile key\public.pem -MaximumRetryCount 10 -RetryIntervalSec 5
+          foreach ($i in 1..30) {  # a new address is not known everywhere at once
+              try { Invoke-WebRequest "https://$env:MEETING/public.pem" -OutFile key\public.pem; break } catch { "$_"; Start-Sleep 5; Clear-DnsClientCache }
+          }
           Get-Content key\public.pem -TotalCount 1
       - name: Install Veyon and open the tunnel
         env:
