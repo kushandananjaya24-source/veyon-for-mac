@@ -16,7 +16,7 @@ function Show-Screen($name) {
 }
 
 # wait for the address of the Mac
-foreach ($i in 1..100) {
+foreach ($i in 1..600) {  # Macs are sometimes rare
     gh run download $env:GITHUB_RUN_ID -n mac-address -D build\mac 2>$null
     if (Test-Path build\mac\address.txt) { break }
     Start-Sleep 4
