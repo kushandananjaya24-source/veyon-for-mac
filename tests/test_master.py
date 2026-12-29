@@ -84,13 +84,13 @@ class MasterTest(unittest.TestCase):
 
     def test_control(self):
         code, text = self.run_master("click", "33,44", "type", "aB", "key", "ff0d", "lock", "wait", "1", "state",
-                                     "unlock", "wait", "1", "state", "message", "5 < 6 & more")
+                                     "unlock", "wait", "1", "state", "message", "5 < 6 & more", "restart", "shutdown")
         self.assertEqual(code, 0, text)
         self.assertIn("locked 1", text)
         self.assertIn("locked 0", text)
         log = self.client_log()
         for line in ("MOUSE 1 33 44 0 1", "KEY 0 1 0 0", "KEY 11 1 20000 0", "KEY 36 1 0 0", "LOCK 1", "LOCK 0",
-                     "MESSAGE Message from teacher|5 < 6 & more"):
+                     "MESSAGE Message from teacher|5 < 6 & more", "POWER R", "POWER S"):
             self.assertIn(line, log)
 
     def test_problems_are_explained(self):
