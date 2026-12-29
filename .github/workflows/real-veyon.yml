@@ -1,0 +1,62 @@
+# Tests this project with the original Veyon for Windows.
+#
+# One computer runs Windows with the newest official Veyon, another one runs
+# macOS with this app. A temporary tunnel connects them. The key is made for
+# each run and is worthless afterwards.
+name: Original Veyon
+on:
+  workflow_dispatch:
+  push:
+    paths: [".github/workflows/real-veyon.yml", "tests/real-veyon/**"]
+permissions:
+  contents: read
+  actions: read
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+jobs:
+  key:
+    name: Make a test key
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          mkdir key
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out key/private.pem
+          openssl pkey -in key/private.pem -pubout -out key/public.pem
+      - uses: actions/upload-artifact@v4
+        with: { name: test-key, path: key, retention-days: 1 }
+
+  mac:
+    name: Mac with this app
+    needs: key
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: test-key, path: key }
+      - name: Install the app and open the tunnel
+        run: bash tests/real-veyon/mac-start.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: mac-address, path: build/address.txt, retention-days: 1 }
+      - name: Wait for the original Veyon on Windows
+        run: bash tests/real-veyon/mac-wait.sh
+
+  windows:
+    name: Windows with the original Veyon
+    needs: key
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: test-key, path: key }
+      - name: Install Veyon and open the tunnel
+        run: ./tests/real-veyon/windows-start.ps1
+      - uses: actions/upload-artifact@v4
+        with: { name: windows-address, path: build/address.txt, retention-days: 1 }
+      - name: Control the Mac with the original Veyon
+        run: ./tests/real-veyon/windows-control.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: windows-done, path: build/address.txt, retention-days: 1 }
