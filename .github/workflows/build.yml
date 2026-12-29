@@ -1,0 +1,84 @@
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mac:
+    name: Build and test (${{ matrix.archs }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # The second one builds only the Intel version. Rosetta runs it, because
+        # Intel Macs are rarely free at GitHub.
+        archs: ["x86_64 arm64", "x86_64"]
+    env:
+      ARCHS: ${{ matrix.archs }}
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: bash build.sh
+      - name: Check for old processors
+        run: |
+          app=build/root/Applications/VeyonMac.app/Contents/MacOS/VeyonMac
+          lipo -archs "$app"
+          arch -x86_64 /usr/bin/uname -m  # is Rosetta there?
+          # Macs from 2010 have no AVX, whose registers are called ymm and whose commands start with v
+          otool -arch x86_64 -tvV "$app" > build/intel.txt
+          if grep -E '%ymm|%zmm|[[:space:]]v[a-z0-9]+[[:space:]].*%xmm' build/intel.txt | head -5 | grep .; then exit 1; fi
+          echo "no commands that a Mac from 2010 does not know"
+      - name: Build the test programs
+        run: |
+          brew install --quiet libvncserver pkg-config
+          clang -O1 tests/test_client.c $(pkg-config --cflags --libs libvncclient) -o build/test_client
+          clang -fobjc-arc -Wno-deprecated-declarations -DVM_SHUTDOWN='"/tmp/fake-shutdown"' \
+            -framework Cocoa -framework Carbon -framework Security -framework IOKit \
+            -framework SystemConfiguration -lz src/*.m -o build/VeyonMacTest
+      - name: Test the protocol
+        run: python3 -u tests/test_app.py build/root/Applications/VeyonMac.app/Contents/MacOS/VeyonMac
+      - name: Install like a user would
+        run: |
+          sudo installer -pkg "build/Install VeyonMac.pkg" -target /
+          sleep 8
+          launchctl print "gui/$(id -u)/local.veyon-mac.agent" | grep -E "state|pid"
+          sudo launchctl print system/local.veyon-mac.helper | grep -E "state|pid"
+          nc -z 127.0.0.1 11100 && echo "answers on port 11100"
+      - name: Try the installed app
+        run: python3 -u tests/test_installed.py
+      - name: Pack the download
+        if: matrix.archs == 'x86_64 arm64'
+        run: |
+          mkdir build/VeyonMac
+          cp "build/Install VeyonMac.pkg" docs/Veyon-Mac-Setup-Guide.pdf LICENSE build/VeyonMac/
+          ditto -c -k --norsrc --keepParent build/VeyonMac build/VeyonMac.zip
+      - uses: actions/upload-artifact@v4
+        if: matrix.archs == 'x86_64 arm64'
+        with:
+          name: VeyonMac
+          path: build/VeyonMac.zip
+
+  release:
+    name: Add the download to the release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: mac
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: VeyonMac
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --title "Version ${GITHUB_REF_NAME#v}" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" VeyonMac.zip --clobber
