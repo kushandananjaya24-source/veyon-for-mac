@@ -1,0 +1,36 @@
+# Checks the protocol of the Master app with the original Veyon. Needs no Mac.
+name: Protocol of the original Veyon
+on:
+  workflow_dispatch:
+  push:
+    paths: [".github/workflows/veyon-protocol.yml", "tests/real-veyon/check_protocol.py", "tests/veyon_messages.py"]
+permissions:
+  contents: read
+jobs:
+  windows:
+    name: Windows with the original Veyon
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the original Veyon
+        run: |
+          mkdir build, key | Out-Null
+          foreach ($name in 'private', 'other') { openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out "key\$name.pem" 2>$null }
+          openssl pkey -in key\private.pem -pubout -out key\public.pem
+          gh release download -R veyon/veyon -p '*win64-setup.exe' -D build
+          $setup = Get-ChildItem build\*setup.exe | Select-Object -First 1
+          "Installing $($setup.Name)"
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $cli = 'C:\Program Files\Veyon\veyon-cli.exe'
+          & $cli config set Authentication/Method 1
+          & $cli authkeys import teacher/public key\public.pem
+          & $cli service restart
+          Start-Sleep 8
+          Get-Process veyon* | Format-Table Name, SessionId | Out-String
+          python -m pip install --quiet pillow
+          exit 0
+      - name: Check the protocol
+        run: python -u tests/real-veyon/check_protocol.py key/private.pem key/other.pem
