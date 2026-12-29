@@ -17,7 +17,7 @@
 static const uint32_t MaxMessage = 32 * 1024 * 1024;
 static const uint8_t SecurityTypeVeyon = 40, FeatureMessage = 41;
 static const int AuthKeyFile = 3;
-enum { EncodingRaw = 0, EncodingCopyRect = 1, EncodingZRLE = 16, EncodingDesktopSize = -223 };
+enum { EncodingRaw = 0, EncodingCopyRect = 1, EncodingZlib = 6, EncodingZRLE = 16, EncodingDesktopSize = -223 };
 enum { Tile = 64, MaxSide = 16384 };
 
 static NSString *const Monitoring = @"edad8259-b4ef-4ca5-90e6-f238d0fda694";
@@ -52,7 +52,7 @@ static uint16_t Get16(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
     NSMutableData *_picture;  // protected by _pictureLock, as is its size
     int _width, _height;
     int _connection;         // counts connections, so that old timers do nothing
-    z_stream _zlib;
+    z_stream _zrle, _zlib;   // each encoding is one long compressed stream
 }
 
 - (instancetype)initWithAddress:(NSString *)address key:(SecKeyRef)key keyName:(NSString *)keyName
@@ -126,7 +126,9 @@ static uint16_t Get16(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
             _connection++;
             [_writeLock unlock];
 
+            memset(&_zrle, 0, sizeof(_zrle));
             memset(&_zlib, 0, sizeof(_zlib));
+            inflateInit(&_zrle);
             inflateInit(&_zlib);
             problem = nil;
             if ([self logInWithProblem:&problem]) {
@@ -137,6 +139,7 @@ static uint16_t Get16(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
             } else if (!_stopped) {
                 [self setState:VMStateRefused problem:problem];
             }
+            inflateEnd(&_zrle);
             inflateEnd(&_zlib);
 
             [_writeLock lock];
@@ -253,8 +256,10 @@ static uint16_t Get16(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
 
     static const uint8_t format[20] = {0, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0};
     [self write:[NSData dataWithBytes:format length:sizeof(format)]];
-    static const uint8_t encodings[] = {2, 0, 0, 4, 0, 0, 0, EncodingZRLE, 0, 0, 0, EncodingCopyRect,
-                                        0, 0, 0, EncodingRaw, 0xff, 0xff, 0xff, 0x21};
+    // Veyon for Windows has zlib but not ZRLE, VeyonMac has ZRLE. Without a common one,
+    // the picture comes uncompressed and needs about ten times as much data.
+    static const uint8_t encodings[] = {2, 0, 0, 5, 0, 0, 0, EncodingZRLE, 0, 0, 0, EncodingZlib,
+                                        0, 0, 0, EncodingCopyRect, 0, 0, 0, EncodingRaw, 0xff, 0xff, 0xff, 0x21};
     [self write:[NSData dataWithBytes:encodings length:sizeof(encodings)]];
     [self requestPicture:NO];
     [self sendFeature:UserInfo command:0 arguments:@{}];
@@ -411,11 +416,11 @@ static uint16_t Get16(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
             continue;
         }
         if (x + w > _width || y + h > _height) return NO;
-        if (w == 0 || h == 0) { if (encoding == EncodingZRLE) { if (![self readZRLE:x y:y w:w h:h]) return NO; } continue; }
-        BOOL good = NO;
+        BOOL good = NO;  // empty areas are allowed
         if (encoding == EncodingRaw) good = [self readRaw:x y:y w:w h:h];
         else if (encoding == EncodingCopyRect) good = [self readCopy:x y:y w:w h:h];
         else if (encoding == EncodingZRLE) good = [self readZRLE:x y:y w:w h:h];
+        else if (encoding == EncodingZlib) good = [self readZlib:x y:y w:w h:h];
         if (!good) return NO;
     }
     self.updates++;
@@ -439,7 +444,17 @@ static uint16_t Get16(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
 - (BOOL)readRaw:(int)x y:(int)y w:(int)w h:(int)h
 {
     NSData *data = [self read:(size_t)w * h * 4];
-    if (!data) return NO;
+    return data && [self drawRaw:data x:x y:y w:w h:h];
+}
+
+- (BOOL)readZlib:(int)x y:(int)y w:(int)w h:(int)h
+{
+    NSData *data = [self inflate:&_zlib expected:(NSUInteger)w * h * 4 limit:(NSUInteger)w * h * 4];
+    return data.length == (NSUInteger)w * h * 4 && [self drawRaw:data x:x y:y w:w h:h];
+}
+
+- (BOOL)drawRaw:(NSData *)data x:(int)x y:(int)y w:(int)w h:(int)h
+{
     [_pictureLock lock];
     uint32_t *picture = _picture.mutableBytes;
     for (int row = 0; row < h; row++)
@@ -464,30 +479,43 @@ static uint16_t Get16(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
     return YES;
 }
 
-- (BOOL)readZRLE:(int)x y:(int)y w:(int)w h:(int)h
+/// Reads one compressed part. Nil if it is damaged or longer than the limit.
+- (NSData *)inflate:(z_stream *)stream expected:(NSUInteger)expected limit:(NSUInteger)limit
 {
     uint8_t size[4];
-    if (![self read:4 into:size] || Get32(size) > MaxMessage * 4) return NO;
+    if (![self read:4 into:size] || Get32(size) > MaxMessage * 4) return nil;
     NSData *packed = [self read:Get32(size)];
-    if (!packed) return NO;
+    if (!packed) return nil;
 
-    NSMutableData *plain = [NSMutableData dataWithLength:MAX((NSUInteger)w * h * 3 + 4096, packed.length * 2)];
-    NSUInteger used = 0, limit = (NSUInteger)w * h * 8 + 65536;
-    _zlib.next_in = (Bytef *)packed.bytes;
-    _zlib.avail_in = (uInt)packed.length;
-    while (_zlib.avail_in > 0) {
+    // one byte more than needed, so that inflate() can always reach the end of its input
+    NSMutableData *plain = [NSMutableData dataWithLength:expected + 1];
+    NSUInteger used = 0;
+    stream->next_in = (Bytef *)packed.bytes;
+    stream->avail_in = (uInt)packed.length;
+    do {
         if (used == plain.length) {
-            if (used >= limit) return NO;
-            [plain increaseLengthBy:plain.length / 2];
+            if (used > limit) return nil;
+            [plain increaseLengthBy:plain.length / 2 + 1];
         }
-        _zlib.next_out = (Bytef *)plain.mutableBytes + used;
-        _zlib.avail_out = (uInt)(plain.length - used);
-        int result = inflate(&_zlib, Z_SYNC_FLUSH);
-        used = plain.length - _zlib.avail_out;
-        if (result != Z_OK && !(result == Z_BUF_ERROR && _zlib.avail_out == 0)) return NO;
-    }
+        stream->next_out = (Bytef *)plain.mutableBytes + used;
+        stream->avail_out = (uInt)(plain.length - used);
+        int result = inflate(stream, Z_SYNC_FLUSH);
+        used = plain.length - stream->avail_out;
+        if (result == Z_BUF_ERROR && stream->avail_in == 0) break;  // nothing left
+        if (result != Z_OK) return nil;
+    } while (stream->avail_in > 0 || stream->avail_out == 0);
+    if (used > limit) return nil;
+    plain.length = used;
+    return plain;
+}
 
-    const uint8_t *p = plain.bytes, *end = p + used;
+- (BOOL)readZRLE:(int)x y:(int)y w:(int)w h:(int)h
+{
+    NSUInteger pixels = (NSUInteger)w * h;
+    NSData *plain = [self inflate:&_zrle expected:pixels * 3 + 4096 limit:pixels * 8 + 65536];
+    if (!plain) return NO;
+
+    const uint8_t *p = plain.bytes, *end = p + plain.length;
     BOOL good = YES;
     [_pictureLock lock];
     for (int ty = y; good && ty < y + h; ty += Tile)
