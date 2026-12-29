@@ -26,10 +26,10 @@ class Refused(Exception):
 
 
 class Master:
-    def __init__(self, key, name="teacher"):
+    def __init__(self, key, name="teacher", encodings=(16, 1, 0, -223)):
         self.sock = socket.create_connection(("127.0.0.1", 11100), timeout=30)
         self.inflate = zlib.decompressobj()
-        self.messages, self.encodings_seen = [], {}
+        self.messages, self.encodings_seen, self.bytes = [], {}, 0
         recv = lambda count: vm.recv_exact(self.sock, count)  # noqa: E731
         self.version = recv(12)
         self.sock.sendall(b"RFB 003.008\n")
@@ -59,7 +59,7 @@ class Master:
             raise Refused("access rules")
         self.image = Image.new("RGB", (self.width, self.height))
         self.sock.sendall(bytes([0, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0]))
-        self.sock.sendall(struct.pack(">BxH4i", 2, 4, 16, 1, 0, -223))
+        self.sock.sendall(struct.pack(">BxH%di" % len(encodings), 2, len(encodings), *encodings))
         self.request(0)
 
     def request(self, incremental):
@@ -104,12 +104,15 @@ class Master:
                     self.width, self.height = w, h
                     self.image = Image.new("RGB", (w, h))
                 elif encoding == 0:
+                    self.bytes += w * h * 4
                     self.image.paste(Image.frombytes("RGB", (w, h), recv(w * h * 4), "raw", "BGRX"), (x, y))
                 elif encoding == 1:
                     fx, fy = struct.unpack(">HH", recv(4))
                     self.image.paste(self.image.crop((fx, fy, fx + w, fy + h)), (x, y))
                 elif encoding == 16:
-                    data = self.inflate.decompress(recv(struct.unpack(">I", recv(4))[0]))
+                    size = struct.unpack(">I", recv(4))[0]
+                    self.bytes += size
+                    data = self.inflate.decompress(recv(size))
                     self.zrle(x, y, w, h, data)
                 else:
                     raise vm.ProtocolError("encoding %d" % encoding)
@@ -202,8 +205,29 @@ def refused(key, name):
         return "closed: %s" % error
 
 
+def measure(key):
+    """Which list of encodings makes Veyon compress the picture?"""
+    for name, encodings in (
+            ("as the app", (16, 1, 0, -223)),
+            ("without raw", (16, 1, -223)),
+            ("only ZRLE", (16, -223)),
+            ("ZRLE, level 9", (16, 1, 0, -247, -223)),
+            ("ZRLE, level 9, quality 9", (16, 1, 0, -247, -23, -223)),
+            ("raw first", (0, 1, 16, -223)),
+            ("like Veyon Master", (16, 9, 1, 5, 6, 4, 2, 0, -247, -23, -224, -223))):
+        try:
+            master = Master(key, encodings=encodings)
+            master.run(4)
+            print("%-26s %6d KB in 4 s, %s" % (name, master.bytes // 1024, master.encodings_seen))
+            master.sock.close()
+        except (vm.ProtocolError, OSError, AssertionError) as error:
+            print("%-26s %s" % (name, error))
+        time.sleep(1)
+
+
 def main():
     key, other = sys.argv[1:3]
+    measure(key)
     master = Master(key)
     check("login", True, "version %r, security %r, types %r, acknowledged %r" % (
         master.version, master.security, master.types, master.acknowledged))
