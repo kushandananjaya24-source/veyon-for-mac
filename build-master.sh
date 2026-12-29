@@ -34,4 +34,35 @@ cat > "$APP/Contents/Info.plist" <<EOF
 EOF
 plutil -lint "$APP/Contents/Info.plist"
 codesign --force --sign - --identifier local.veyon-mac-master "$APP"
-echo "Built: $APP"
+
+# the installer: puts the app into Applications and opens it
+mkdir -p build/master/root/Applications build/master/scripts
+ditto "$APP" build/master/root/Applications/VeyonMacMaster.app
+cat > build/master/scripts/postinstall <<'EOF'
+#!/bin/bash
+user=$(stat -f %u /dev/console)
+if [ "$user" -ge 500 ]; then
+    launchctl asuser "$user" sudo -u "#$user" open /Applications/VeyonMacMaster.app
+fi
+exit 0
+EOF
+chmod 755 build/master/scripts/postinstall
+pkgbuild --analyze --root build/master/root build/master/components.plist
+plutil -replace 0.BundleIsRelocatable -bool NO build/master/components.plist
+pkgbuild --root build/master/root --component-plist build/master/components.plist --scripts build/master/scripts \
+    --identifier local.veyon-mac-master --version "$VERSION" --ownership recommended build/master/component.pkg
+cat > build/master/distribution.xml <<EOF
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="1">
+    <title>Veyon Master for Mac (unofficial)</title>
+    <options customize="never" require-scripts="false" hostArchitectures="x86_64,arm64"/>
+    <domains enable_localSystem="true"/>
+    <volume-check><allowed-os-versions><os-version min="10.13"/></allowed-os-versions></volume-check>
+    <choices-outline><line choice="default"/></choices-outline>
+    <choice id="default"><pkg-ref id="local.veyon-mac-master"/></choice>
+    <pkg-ref id="local.veyon-mac-master" version="$VERSION">component.pkg</pkg-ref>
+</installer-gui-script>
+EOF
+productbuild --distribution build/master/distribution.xml --package-path build/master \
+    "build/Install VeyonMacMaster.pkg"
+echo "Built: build/Install VeyonMacMaster.pkg"
