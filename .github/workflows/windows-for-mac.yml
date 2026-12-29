@@ -1,47 +1,68 @@
 # The original Veyon for Windows, for a Mac that runs somewhere else
-# (tests/real-veyon/mac-meets-windows.sh). The key is made for each run.
-# At the end the Mac restarts this computer. GitHub then reports a lost runner.
+# (tests/real-veyon/mac-meets-windows.sh). Start this first. When it says READY,
+# start the Mac. At the end the Mac restarts this computer, and GitHub then
+# reports a lost runner.
 name: Windows for a Mac elsewhere
 on:
   workflow_dispatch:
-    inputs:
-      meeting:
-        description: Address that the Mac shows
-        required: true
 permissions:
   contents: read
+  statuses: write
 jobs:
   windows:
     name: Windows with the original Veyon
     runs-on: windows-latest
-    timeout-minutes: 25
-    env:
-      MEETING: ${{ inputs.meeting }}
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
-      - name: Get the public key
-        run: |
-          if ($env:MEETING -notmatch '^[a-z0-9-]+\.trycloudflare\.com$') { throw 'This is not an address of a test tunnel' }
-          New-Item -ItemType Directory -Force key | Out-Null
-          # do not wait until name servers know the new name
-          Add-Content C:\Windows\System32\drivers\etc\hosts "`r`n104.16.230.132 $env:MEETING"
-          foreach ($i in 1..20) {
-              try { Invoke-WebRequest "https://$env:MEETING/public.pem" -OutFile key\public.pem; break } catch { "$_"; Start-Sleep 3 }
-          }
-          Get-Content key\public.pem -TotalCount 1
       - name: Install Veyon and open the tunnel
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./tests/real-veyon/windows-start.ps1
+      - name: Wait until both tunnels work
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Start-Process python -ArgumentList 'tests\real-veyon\meeting.py' -WindowStyle Hidden
+          Start-Process build\cloudflared.exe -WindowStyle Hidden -RedirectStandardError build\meeting.log `
+              -ArgumentList 'tunnel', '--no-autoupdate', '--protocol', 'http2', '--url', 'http://127.0.0.1:12300'
+          foreach ($i in 1..60) {
+              Start-Sleep 2
+              $match = Select-String -Path build\meeting.log -Pattern '[a-z0-9]+-[a-z0-9-]+\.trycloudflare\.com' | Select-Object -First 1
+              if ($match) { break }
+          }
+          $meeting = $match.Matches[0].Value
+          $veyon = (Get-Content build\address.txt).Trim()
+          "meeting point $meeting, Veyon $veyon"
+          # New tunnels can take minutes. Their names can take even longer, so do without them.
+          Add-Content C:\Windows\System32\drivers\etc\hosts "`r`n104.16.230.132 $meeting`r`n104.16.230.132 $veyon"
+          Start-Process build\cloudflared.exe -ArgumentList 'access', 'tcp', '--hostname', $veyon, '--url', '127.0.0.1:12400' -WindowStyle Hidden
+          Start-Sleep 3
+          python tests\real-veyon\meeting.py --wait 12400 RFB
+          if ($LASTEXITCODE) { Get-Content build\tunnel*.log -Tail 8; exit 1 }
+          foreach ($i in 1..240) {
+              $answer = curl.exe -s -m 8 "https://$meeting/hello"
+              if ($answer -eq 'hello') { break }
+              Start-Sleep 5
+          }
+          if ($answer -ne 'hello') { Get-Content build\meeting.log -Tail 8; exit 1 }
+          gh api "repos/$env:GITHUB_REPOSITORY/statuses/$env:GITHUB_SHA" -f state=success -f context=windows-for-mac -f description="$meeting $veyon" --jq .created_at
+          'READY'
       - name: Let the Mac control this computer
         run: |
+          foreach ($i in 1..900) { if (Test-Path key\public.pem) { break }; Start-Sleep 2 }
+          if (-not (Test-Path key\public.pem)) { 'The Mac did not come'; exit 1 }
+          $cli = 'C:\Program Files\Veyon\veyon-cli.exe'
+          & $cli authkeys import teacher/public key\public.pem
+          & $cli authkeys list details
+          & $cli service restart
+          Start-Sleep 8
           $start = Get-Date
-          $address = (Get-Content build\address.txt).Trim()
-          Invoke-WebRequest "https://$env:MEETING/address" -Method Post -Body $address -MaximumRetryCount 5 -RetryIntervalSec 3 | Out-Null
-          foreach ($i in 1..500) {
+          'yes' | Out-File build\ready -Encoding ascii
+          foreach ($i in 1..600) {
               $event = Get-WinEvent -FilterHashtable @{LogName='System'; Id=1074; StartTime=$start} -ErrorAction SilentlyContinue | Select-Object -First 1
-              if ($event) { Invoke-WebRequest "https://$env:MEETING/note" -Method Post -Body $event.Message | Out-Null; $event.Message; break }
-              try { Invoke-WebRequest "https://$env:MEETING/done" | Out-Null; 'The Mac is done'; break } catch { }
-              Start-Sleep 2
+              if ($event) { $event.Message; $event.Message | Out-File build\note.txt -Encoding utf8; Start-Sleep 60; break }
+              if (Test-Path build\done) { 'The Mac is done'; break }
+              Start-Sleep 1
           }
