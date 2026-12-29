@@ -117,7 +117,7 @@ Changes are welcome. For bigger ones, please open an issue first.
 
 ## Credits
 
-**Veyon for Mac** was created and is maintained by **Kushan Dhananjaya**
+**Veyon for Mac** was created and is maintained by **Kushan Dananjaya**
 ([kushanict.com](https://kushanict.com),
 [@kushandananjaya24-source](https://github.com/kushandananjaya24-source)), who started it
 to bring the Mac of a computer lab into Veyon.
@@ -130,7 +130,7 @@ If you use or change this project, please keep these credits.
 
 ## Licence
 
-Copyright © 2026 Kushan Dhananjaya. Parts of the protocol: Copyright © Tobias
+Copyright © 2026 Kushan Dananjaya. Parts of the protocol: Copyright © Tobias
 Junghans and the Veyon contributors.
 
 Like Veyon, this app is free software under the [GNU General Public License](LICENSE),
