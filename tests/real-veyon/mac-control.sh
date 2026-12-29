@@ -11,6 +11,18 @@ for _ in $(seq 60); do
 done
 address=$(tr -d '\r\n' < build/windows/address.txt)
 echo "Windows is at $address"
+# A new address is not known everywhere at once. Ask a name server directly, because
+# this Mac would remember a failed answer for a while.
+for _ in $(seq 40); do
+    if [ -n "$(dig +short @1.1.1.1 "$address")" ]; then
+        sudo -n dscacheutil -flushcache
+        sudo -n killall -HUP mDNSResponder
+        sleep 1
+        python3 -c "import socket, sys; socket.getaddrinfo(sys.argv[1], 443)" "$address" 2>/dev/null &&
+            echo "its address is known" && break
+    fi
+    sleep 5
+done
 nohup cloudflared access tcp --hostname "$address" --url 127.0.0.1:12200 > build/access.log 2>&1 &
 sleep 6
 
