@@ -14,6 +14,16 @@ Veyon Master; nothing changes on the teacher's computer.
 <img src="docs/images/window-connected.png" width="420" alt="The app window with four green ticks: Connected. Everything works.">
 </p>
 
+## Two apps
+
+| App | What it does | Download |
+|---|---|---|
+| **VeyonMac** | The Mac **is controlled**: it appears in the normal Veyon Master. | `VeyonMac.zip` |
+| **VeyonMacMaster** (new) | The Mac **controls**: it shows and controls the computers in the room, like Veyon Master. | `VeyonMacMaster.zip` |
+
+You can use one of them or both. The rest of this page is about VeyonMac, unless it says
+otherwise. [More about VeyonMacMaster](#the-mac-as-veyon-master)
+
 ## Download
 
 **[Download the newest version](../../releases)**: open the ZIP file. It contains the
@@ -56,17 +66,43 @@ Also good to know:
 - If a Mac stays locked, it unlocks about 2 minutes after the last Veyon Master is
   gone, or when it restarts.
 
+## The Mac as Veyon Master
+
+**VeyonMacMaster** shows the screens of all your computers in one window. You can control
+or watch a computer, lock and unlock, send messages, restart and shut down, for one
+computer, several, or all of them. The other computers need no change: they run the normal
+Veyon with key file authentication.
+
+<p>
+<img src="docs/images/master-window.png" width="420" alt="Six computers in one window, each with a picture of its screen">
+<img src="docs/images/master-control.png" width="380" alt="The screen of a Windows computer in a window on the Mac">
+</p>
+
+The [PDF guide](docs/Veyon-Master-Mac-Guide.pdf) shows every step. In short:
+
+1. Copy the folder with your *private* key from `C:\ProgramData\Veyon\keys\private` on the
+   Veyon Master PC to a USB stick.
+2. On the Mac, open `Install VeyonMacMaster.pkg`.
+3. Choose the key and a password for the app. Then delete the key from the USB stick.
+4. Type the names of the computers, or use a settings file saved by Veyon Configurator.
+
+The private key can control all computers, so the app stores it only encrypted with your
+password (PBKDF2, AES-256, HMAC). Do not use the app on a Mac that students use.
+
+Not available: demo mode, file transfer, opening programs, a shared clipboard, and logging
+users in or out.
+
 ## How well is it tested?
 
 This is a young project, so try it before you rely on it in class.
 
 | | |
 |---|---|
-| macOS 15, Apple silicon | Tested automatically for every change |
-| Intel version of the app | Tested automatically, translated by Rosetta |
+| macOS 15, Apple silicon | Both apps tested automatically |
+| Intel version | Both apps tested automatically, translated by Rosetta. Not yet confirmed on a real Intel Mac. |
 | Older macOS versions | Built for them, not tested yet |
-| Connection | Tested with `libvncclient`, the network library that Veyon Master uses, and with a simulated Veyon Master. Not yet confirmed with a real one. |
-
+| VeyonMac | Tested with `libvncclient`, the network library that Veyon Master uses, and with a simulated Veyon Master. Not yet confirmed with a real one. |
+| VeyonMacMaster | Tested with a recording of the original Veyon 4.11.7 for Windows, and with VeyonMac. A simulated master did the same steps live with the original Veyon. Not yet confirmed in a real computer room. |
 **Does it work for you?** Please [tell us](../../issues): your macOS version, your Mac
 model and your Veyon version. Reports of failure help just as much.
 
@@ -101,12 +137,14 @@ VNC (RFB) server with Veyon's additional messages.
 | `src/Server.m` | connections, screen updates, features |
 | `src/Desktop.m` | screen capture, mouse, keyboard, permissions |
 | `src/main.m` | window, lock screen, helper for restart and shutdown |
+| `master/` | the app VeyonMacMaster |
 | `tests/` | the tests |
 
 Build the installer on a Mac with Apple's Command Line Tools:
 
 ```bash
-bash build.sh
+bash build.sh          # VeyonMac
+bash build-master.sh   # VeyonMacMaster
 ```
 
 The [workflow](.github/workflows/build.yml) shows how the tests are run.
