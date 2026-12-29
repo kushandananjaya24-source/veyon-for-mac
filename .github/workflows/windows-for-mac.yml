@@ -24,8 +24,10 @@ jobs:
         run: |
           if ($env:MEETING -notmatch '^[a-z0-9-]+\.trycloudflare\.com$') { throw 'This is not an address of a test tunnel' }
           New-Item -ItemType Directory -Force key | Out-Null
-          foreach ($i in 1..30) {  # a new address is not known everywhere at once
-              try { Invoke-WebRequest "https://$env:MEETING/public.pem" -OutFile key\public.pem; break } catch { "$_"; Start-Sleep 5; Clear-DnsClientCache }
+          # do not wait until name servers know the new name
+          Add-Content C:\Windows\System32\drivers\etc\hosts "`r`n104.16.230.132 $env:MEETING"
+          foreach ($i in 1..20) {
+              try { Invoke-WebRequest "https://$env:MEETING/public.pem" -OutFile key\public.pem; break } catch { "$_"; Start-Sleep 3 }
           }
           Get-Content key\public.pem -TotalCount 1
       - name: Install Veyon and open the tunnel
