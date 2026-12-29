@@ -21,21 +21,21 @@ Get-NetTCPConnection -State Listen -LocalPort 11100 -ErrorAction SilentlyContinu
 Get-Process veyon* | Format-Table Name, Id, SessionId -AutoSize | Out-String
 
 gh release download -R cloudflare/cloudflared -p 'cloudflared-windows-amd64.exe' -O build\cloudflared.exe
-# Not every new tunnel works. Take another one if its name stays unknown.
 $address = $null
-foreach ($try in 1..5) {
+foreach ($try in 1..3) {
     $log = "build\tunnel$try.log"
     $tunnel = Start-Process build\cloudflared.exe -PassThru -WindowStyle Hidden -RedirectStandardError $log `
         -ArgumentList 'tunnel', '--no-autoupdate', '--protocol', 'http2', '--url', 'tcp://127.0.0.1:11100'
     foreach ($i in 1..25) {
         Start-Sleep 2
         $match = Select-String -Path $log -Pattern '[a-z0-9]+-[a-z0-9-]+\.trycloudflare\.com' | Select-Object -First 1
-        if (-not $match) { continue }
-        $name = $match.Matches[0].Value
-        if (Resolve-DnsName $name -Server 1.1.1.1 -DnsOnly -ErrorAction SilentlyContinue) { $address = $name; break }
+        if ($match -and (Select-String -Path $log -Pattern 'Registered tunnel connection' -Quiet)) {
+            $address = $match.Matches[0].Value
+            break
+        }
     }
     if ($address) { break }
-    "this tunnel does not work: $name"
+    'this tunnel does not work'
     Get-Content $log -Tail 4
     Stop-Process -Id $tunnel.Id -Force
 }

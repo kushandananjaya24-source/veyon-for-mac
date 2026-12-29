@@ -27,6 +27,8 @@ foreach ($i in 1..600) {  # Macs are sometimes rare
 }
 $address = (Get-Content build\mac\address.txt).Trim()
 "The Mac is at $address"
+# do not wait until name servers know the new name
+Add-Content C:\Windows\System32\drivers\etc\hosts "`r`n104.16.230.132 $address"
 Start-Process build\cloudflared.exe -ArgumentList 'access', 'tcp', '--hostname', $address, '--url', $mac -WindowStyle Hidden
 Start-Sleep 8
 
