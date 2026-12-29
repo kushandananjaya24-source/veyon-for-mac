@@ -115,10 +115,24 @@ run it only on a test machine.
 
 Changes are welcome. For bigger ones, please open an issue first.
 
-## Thanks and licence
+## Credits
 
-The protocol comes from the source code of [Veyon](https://github.com/veyon/veyon) by
-Tobias Junghans and the Veyon contributors. Like Veyon, this app is free software under
-the [GNU General Public License](LICENSE), version 2 or later.
+**Veyon for Mac** was created and is maintained by
+[@kushandananjaya24-source](https://github.com/kushandananjaya24-source), who started it
+to bring the Mac of a computer lab into Veyon.
+
+Thanks to Tobias Junghans and the Veyon contributors. The network protocol comes from the
+source code of [Veyon](https://github.com/veyon/veyon), and without their work this app
+would not exist.
+
+If you use or change this project, please keep these credits.
+
+## Licence
+
+Copyright © 2026 kushandananjaya24-source. Parts of the protocol: Copyright © Tobias
+Junghans and the Veyon contributors.
+
+Like Veyon, this app is free software under the [GNU General Public License](LICENSE),
+version 2 or later.
 
 It comes without any warranty. Veyon and macOS are names of their respective owners.
