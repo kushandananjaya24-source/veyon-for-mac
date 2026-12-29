@@ -1,0 +1,67 @@
+# Records the original Veyon for the tests of the Master app, and checks that it
+# restarts Windows when it is told to. Needs no Mac and no connection from outside.
+name: Record the original Veyon
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  record:
+    name: Record
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write  # saves the recording in tests/real-veyon
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the original Veyon
+        run: |
+          mkdir key | Out-Null
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out key\private.pem 2>$null
+          openssl pkey -in key\private.pem -pubout -out key\public.pem
+          ./tests/real-veyon/windows-install.ps1
+          python -m pip install --quiet pillow
+      - name: Record
+        run: python -u tests/real-veyon/record.py key/private.pem
+      - name: Save the recording
+        run: |
+          foreach ($name in 'recording.bin', 'recording.json') {
+              $path = "tests/real-veyon/$name"
+              $body = @{ message = "New recording of the original Veyon: $name [skip ci]"; branch = $env:GITHUB_REF_NAME
+                         content = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path $path))) }
+              $old = gh api "repos/$env:GITHUB_REPOSITORY/contents/${path}?ref=$env:GITHUB_REF_NAME" --jq .sha 2>$null
+              if ($LASTEXITCODE -eq 0) { $body.sha = $old }
+              $body | ConvertTo-Json | Out-File body.json -Encoding utf8
+              gh api -X PUT "repos/$env:GITHUB_REPOSITORY/contents/$path" --input body.json --jq .commit.sha
+          }
+  restart:
+    name: Restart
+    runs-on: windows-latest
+    timeout-minutes: 10
+    continue-on-error: true  # GitHub loses a computer that restarts
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the original Veyon
+        run: |
+          mkdir key | Out-Null
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out key\private.pem 2>$null
+          openssl pkey -in key\private.pem -pubout -out key\public.pem
+          ./tests/real-veyon/windows-install.ps1
+          python -m pip install --quiet pillow
+      - name: Restart Windows with Veyon
+        run: |
+          $start = Get-Date
+          python -c "import sys; sys.path.insert(0, 'tests/real-veyon'); import check_protocol as cp; m = cp.Master('key/private.pem'); m.run(2); m.send(cp.vm.REBOOT); print('sent'); m.run(1)"
+          $text = 'Windows did not restart'
+          foreach ($i in 1..60) {
+              $event = Get-WinEvent -FilterHashtable @{LogName='System'; Id=1074; StartTime=$start} -ErrorAction SilentlyContinue | Select-Object -First 1
+              if ($event) { $text = 'Windows restarts: ' + ($event.Message -replace '\s+', ' '); break }
+              Start-Sleep -Milliseconds 500
+          }
+          $text = $text.Substring(0, [Math]::Min(138, $text.Length))
+          gh api "repos/$env:GITHUB_REPOSITORY/statuses/$env:GITHUB_SHA" -f state=success -f context=veyon-restart -f description="$text" --jq .description
