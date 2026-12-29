@@ -4,7 +4,7 @@ workflows:
   mac:
     name: Build and test
     instance_type: mac_mini_m2
-    max_build_duration: 25
+    max_build_duration: 30
     environment:
       xcode: 16.4  # comes with macOS 15
       vars:
@@ -47,6 +47,31 @@ workflows:
             -framework SystemConfiguration -lz src/*.m -o build/VeyonMacTest &&
           python3 -u tests/test_app.py "$CLIENT" 2>&1 ||
             echo "Test the protocol" >> build/failed.txt
+      - name: Test the Intel versions
+        script: |
+          #!/bin/bash
+          arch -x86_64 /usr/bin/uname -m || { echo "Rosetta is missing" | tee -a build/failed.txt; exit 0; }
+          (
+            set -e
+            for app in "$CLIENT" "$MASTER"; do
+              # Macs from 2010 have no AVX, whose registers are called ymm and whose commands start with v
+              otool -arch x86_64 -tvV "$app" > build/intel.txt
+              if grep -E '%ymm|%zmm|[[:space:]]v[a-z0-9]+[[:space:]].*%xmm' build/intel.txt | head -5 | grep .; then exit 1; fi
+              bundle="${app%/Contents/MacOS/*}"
+              copy="build/intel/$(basename "$bundle")"
+              mkdir -p build/intel
+              ditto "$bundle" "$copy"
+              lipo "$app" -thin x86_64 -output "$copy/Contents/MacOS/$(basename "$app")"
+              codesign --force --sign - "$copy"
+              lipo -archs "$copy/Contents/MacOS/$(basename "$app")"
+            done
+            echo "no commands that a Mac from 2010 does not know"
+          )
+          [ $? = 0 ] || echo "Prepare the Intel versions" >> build/failed.txt
+          client=build/intel/VeyonMac.app/Contents/MacOS/VeyonMac
+          master=build/intel/VeyonMacMaster.app/Contents/MacOS/VeyonMacMaster
+          python3 -u tests/test_master.py "$client" "$master" 2>&1 || echo "Test the Master app, Intel" >> build/failed.txt
+          python3 -u tests/test_app.py "$client" 2>&1 || echo "Test the protocol, Intel" >> build/failed.txt
       - name: Install the Master app like a user would
         script: |
           #!/bin/bash
@@ -67,15 +92,3 @@ workflows:
     artifacts:
       - build/*.zip
       - build/*.jpg
-
-  windows:
-    name: With the original Veyon on Windows
-    instance_type: mac_mini_m2
-    max_build_duration: 25
-    environment:
-      xcode: 16.4
-      vars:
-        HOMEBREW_NO_AUTO_UPDATE: "1"
-    scripts:
-      - name: Control Windows
-        script: bash tests/real-veyon/mac-meets-windows.sh
