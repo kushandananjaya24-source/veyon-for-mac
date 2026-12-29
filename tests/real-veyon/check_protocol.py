@@ -25,11 +25,16 @@ class Refused(Exception):
     pass
 
 
+def wrap(sock):
+    return sock  # record.py puts its recorder here
+
+
 class Master:
     def __init__(self, key, name="teacher", encodings=(16, 6, 1, 0, -223)):
-        self.sock = socket.create_connection(("127.0.0.1", 11100), timeout=30)
+        self.sock = wrap(socket.create_connection(("127.0.0.1", 11100), timeout=30))
         self.inflate, self.inflate_zlib = zlib.decompressobj(), zlib.decompressobj()
         self.messages, self.encodings_seen, self.bytes = [], {}, 0
+        self.updates = 0
         recv = lambda count: vm.recv_exact(self.sock, count)  # noqa: E731
         self.version = recv(12)
         self.sock.sendall(b"RFB 003.008\n")
@@ -97,6 +102,7 @@ class Master:
             message = vm.recv_message(self.sock, 1 << 24)
             self.messages.append((message.read(), message.read(), message.read()))
         elif kind == 0:
+            self.updates += 1
             for _ in range(struct.unpack(">xH", recv(3))[0]):
                 x, y, w, h, encoding = struct.unpack(">HHHHi", recv(12))
                 self.encodings_seen[encoding] = self.encodings_seen.get(encoding, 0) + 1
@@ -304,4 +310,5 @@ def main():
     sys.exit(1 if problems else 0)
 
 
-main()
+if __name__ == "__main__":
+    main()
