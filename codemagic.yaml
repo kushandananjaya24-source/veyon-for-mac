@@ -35,19 +35,17 @@ workflows:
       - name: Test the Master app
         script: |
           #!/bin/bash
-          set -o pipefail
-          python3 -u tests/test_master.py "$CLIENT" "$MASTER" 2>&1 | grep --line-buffered -v "^PHOTO" ||
+          python3 -u tests/test_master.py "$CLIENT" "$MASTER" 2>&1 ||
             echo "Test the Master app" >> build/failed.txt
       - name: Test the protocol
         script: |
           #!/bin/bash
-          set -o pipefail
           brew install --quiet libvncserver pkg-config &&
           clang -O1 tests/test_client.c $(pkg-config --cflags --libs libvncclient) -o build/test_client &&
           clang -fobjc-arc -Wno-deprecated-declarations -DVM_SHUTDOWN='"/tmp/fake-shutdown"' \
             -framework Cocoa -framework Carbon -framework Security -framework IOKit \
             -framework SystemConfiguration -lz src/*.m -o build/VeyonMacTest &&
-          python3 -u tests/test_app.py "$CLIENT" 2>&1 | grep --line-buffered -v "^PHOTO" ||
+          python3 -u tests/test_app.py "$CLIENT" 2>&1 ||
             echo "Test the protocol" >> build/failed.txt
       - name: Install the Master app like a user would
         script: |
