@@ -124,29 +124,47 @@ class MasterTest(unittest.TestCase):
                            {"name": "PC-02", "address": "127.0.0.1:%d" % PORT},
                            {"name": "PC-03", "address": "127.0.0.1:21299"},
                            {"name": "PC-04", "address": "no-such-pc.invalid"}], file)
-        app = subprocess.Popen([MASTER, "--test", folder, "secret"])
+        text = self.run_window(folder, "secret", "control", "master-overview")
+        self.assertIn('window main: "Veyon Master for Mac (unofficial)", visible 1', text)
+        self.assertIn("2 of 4 connected", text)
+        self.assertIn('window control: "Control: PC-01', text)
+        photo("master-window-main", folder + "/main.png")
+        photo("master-window-control", folder + "/control.png")
+
+        folder = tempfile.mkdtemp()
+        text = self.run_window(folder, "", "main", "master-welcome")
+        self.assertIn("visible 1", text)
+        photo("master-window-welcome", folder + "/main.png")
+
+    def run_window(self, folder, password, last, name):
+        """Open the app and wait until it has drawn its last window into a file."""
+        with open(folder + "/output", "w") as output:
+            app = subprocess.Popen([MASTER, "--test", folder, password], stdout=output)
         try:
-            time.sleep(12)
-            self.assertIsNone(app.poll(), "the app has crashed")
-            photo("master-overview")
+            for _ in range(80):
+                time.sleep(0.5)
+                self.assertIsNone(app.poll(), "the app has crashed")
+                if os.path.exists(folder + "/%s.png" % last):
+                    break
+            time.sleep(1)
+            photo(name)
         finally:
             app.terminate()
             app.wait()
-        app = subprocess.Popen([MASTER, "--test", tempfile.mkdtemp(), ""])
-        try:
-            time.sleep(4)
-            self.assertIsNone(app.poll(), "the app has crashed")
-            photo("master-welcome")
-        finally:
-            app.terminate()
-            app.wait()
+        with open(folder + "/output") as output:
+            text = output.read()
+        print(text)
+        return text
 
 
-def photo(name):
-    subprocess.run(["sudo", "-n", "killall", "UserNotificationCenter"], stderr=subprocess.DEVNULL)
-    time.sleep(1)
-    subprocess.run(["screencapture", "-x", "build/%s.png" % name], check=True)
-    subprocess.run(["sips", "-Z", "1100", "-s", "format", "jpeg", "-s", "formatOptions", "50", "build/%s.png" % name,
+def photo(name, path=None):
+    """Print a photo of the screen or this picture file."""
+    if not path:
+        path = "build/%s.png" % name
+        subprocess.run(["sudo", "-n", "killall", "UserNotificationCenter"], stderr=subprocess.DEVNULL)
+        time.sleep(1)
+        subprocess.run(["screencapture", "-x", path], check=True)
+    subprocess.run(["sips", "-Z", "1100", "-s", "format", "jpeg", "-s", "formatOptions", "50", path,
                     "--out", "build/%s.jpg" % name], check=True, stdout=subprocess.DEVNULL)
     with open("build/%s.jpg" % name, "rb") as file:
         print("PHOTO %s %s" % (name, base64.b64encode(file.read()).decode()))

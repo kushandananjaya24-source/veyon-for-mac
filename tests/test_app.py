@@ -232,7 +232,11 @@ class AppTest(unittest.TestCase):
         with open(log, "w") as file:
             app = subprocess.Popen([APP, "--test", str(PORT + 2), settings, path], stderr=file)
         try:
-            time.sleep(4)
+            for _ in range(40):  # some test machines are slow
+                time.sleep(0.5)
+                if os.path.exists(settings) or os.path.getsize(log):
+                    break
+            time.sleep(2)
             self.assertIsNone(app.poll())
             if os.path.exists(settings):  # and it works at once
                 with socket.create_connection(("127.0.0.1", PORT + 2), timeout=10) as sock:
