@@ -67,3 +67,15 @@ workflows:
     artifacts:
       - build/*.zip
       - build/*.jpg
+
+  windows:
+    name: With the original Veyon on Windows
+    instance_type: mac_mini_m2
+    max_build_duration: 25
+    environment:
+      xcode: 16.4
+      vars:
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+    scripts:
+      - name: Control Windows
+        script: bash tests/real-veyon/mac-meets-windows.sh
