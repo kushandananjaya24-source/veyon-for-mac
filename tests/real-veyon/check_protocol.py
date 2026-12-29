@@ -28,7 +28,7 @@ class Refused(Exception):
 class Master:
     def __init__(self, key, name="teacher", encodings=(16, 1, 0, -223)):
         self.sock = socket.create_connection(("127.0.0.1", 11100), timeout=30)
-        self.inflate = zlib.decompressobj()
+        self.inflate, self.inflate_zlib = zlib.decompressobj(), zlib.decompressobj()
         self.messages, self.encodings_seen, self.bytes = [], {}, 0
         recv = lambda count: vm.recv_exact(self.sock, count)  # noqa: E731
         self.version = recv(12)
@@ -114,6 +114,15 @@ class Master:
                     self.bytes += size
                     data = self.inflate.decompress(recv(size))
                     self.zrle(x, y, w, h, data)
+                elif encoding == 6:  # zlib: raw pixels, compressed as one stream
+                    size = struct.unpack(">I", recv(4))[0]
+                    self.bytes += size
+                    data = self.inflate_zlib.decompress(recv(size))
+                    self.image.paste(Image.frombytes("RGB", (w, h), data, "raw", "BGRX"), (x, y))
+                elif encoding == 9:  # ultra: LZO, only counted here
+                    size = struct.unpack(">I", recv(4))[0]
+                    self.bytes += size
+                    recv(size)
                 else:
                     raise vm.ProtocolError("encoding %d" % encoding)
             time.sleep(0.05)
@@ -209,16 +218,21 @@ def measure(key):
     """Which list of encodings makes Veyon compress the picture?"""
     for name, encodings in (
             ("as the app", (16, 1, 0, -223)),
-            ("without raw", (16, 1, -223)),
-            ("only ZRLE", (16, -223)),
-            ("ZRLE, level 9", (16, 1, 0, -247, -223)),
-            ("ZRLE, level 9, quality 9", (16, 1, 0, -247, -23, -223)),
-            ("raw first", (0, 1, 16, -223)),
+            ("zlib", (6, 1, 0, -223)),
+            ("zlib, level 1", (6, 1, 0, -255, -223)),
+            ("zlib, level 6", (6, 1, 0, -250, -223)),
+            ("ZRLE, then zlib", (16, 6, 1, 0, -223)),
+            ("hextile", (5, 1, 0, -223)),
+            ("tight", (7, 1, 0, -223)),
+            ("ultra", (9, 1, 0, -223)),
             ("like Veyon Master", (16, 9, 1, 5, 6, 4, 2, 0, -247, -23, -224, -223))):
         try:
             master = Master(key, encodings=encodings)
             master.run(4)
             print("%-26s %6d KB in 4 s, %s" % (name, master.bytes // 1024, master.encodings_seen))
+            real, seen = ImageGrab.grab().convert("RGB").resize((160, 100)), master.image.resize((160, 100))
+            same = sum(abs(p - q) < 24 for p, q in zip(real.tobytes(), seen.tobytes())) * 100 // (160 * 100 * 3)
+            print("%-26s picture %d %% right" % ("", same))
             master.sock.close()
         except (vm.ProtocolError, OSError, AssertionError) as error:
             print("%-26s %s" % (name, error))
